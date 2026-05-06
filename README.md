@@ -179,7 +179,7 @@ Context handling: portfolio vs applicant, inherited clauses, cross-references.
 
 **Use precision / recall / F1 at multiple layers.** Rule-level (detection) and field-level (extraction quality). Build automated validation rules wherever possible and continuously based on the learning.
 
-Some errors do not need humans: percentage values must have %, money fields must have currency, thresholds must match operator types, no missing required fields, cross-rule references must remain unresolved (if that is your design). This gives you a sanity accuracy layer at scale.
+Some errors don't need humans: % values must have %, money fields must have currency, thresholds must match operator types, no missing required fields, cross-rule references must remain unresolved (if that's your design). This gives you a sanity accuracy layer at scale.
 
 **Measure consistency (important for LLMs).** Run the same documents multiple times. Check variance in outputs. Track stability of rule count, extracted values, and structure. If outputs fluctuate, system is not production ready.
 
@@ -187,9 +187,9 @@ Some errors do not need humans: percentage values must have %, money fields must
 
 ---
 
-## What you would change for a production system (you do not need to build it, just describe it)
+## What you would change for a production system (you don't need to build it, just describe it)
 
-Real policy documents may come as scanned PDFs in printed or handwritten form, not as plain text. Have to use hybrid approach of OCR and Regex, probably VLM for proper extraction of different entities. Proper chunking and breaking of rules. Rules engines. Continuous learning and updating dictionary. Human review before accepting.
+Real policy documents may come as scanned PDFs in printed or handwritten form, not as plain text. Have to use hybrid approach of OCR and Regex, probably VLM for proper extraction of different entities. Proper chunking and breaking of rules. Rules engines. Continuous learning and updating dictionary. Human Review before accepting.
 
 ---
 
