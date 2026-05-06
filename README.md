@@ -6,23 +6,27 @@ An AI-powered pipeline that reads raw policy documents and converts them into st
 
 ## What it does
 
-Policy documents are written in natural language. Software systems need structured data. This project bridges that gap.
+Given a plain text policy document. It would give back a clean JSON file. In the JSON where every rule, eligibility condition, portfolio limit, and fee structure would be broken down into structured fields with consistent IDs, operators, values, and traceability back to the exact source clause.
 
-You give it a plain text policy document. It gives you back a clean JSON file where every rule — every eligibility condition, portfolio limit, and fee structure — is broken down into structured fields with consistent IDs, operators, values, and traceability back to the exact source clause.
-
-That output can feed directly into compliance systems, decision engines, or review queues without any manual transcription.
+That output can be feed easily into compliance systems, decision engines, or review queues without any manual transcription.
 
 ---
 
 ## Features
 
-- Extracts eligibility rules, concentration limits, fee structures, and categorical requirements
-- Outputs structured JSON with consistent rule IDs and full source traceability
-- Handles phrasing variation — "shall not exceed", "must not be more than", and "may not exceed" all map to the same operator
-- Correctly identifies exceptions nested inside rules rather than treating them as separate rules
-- Supports cross-rule references without hardcoding values
-- Flags low-confidence extractions for human review automatically
-- Validates clause coverage and reference integrity after every extraction
+Extracts eligibility rules, concentration limits, fee structures, and categorical requirements.
+
+Outputs structured JSON with consistent rule IDs and full source traceability.
+
+Handles phrasing variation — "shall not exceed", "must not be more than", and "may not exceed" all map to the same operator.
+
+Correctly identifies exceptions nested inside rules rather than treating them as separate rules.
+
+Supports cross rule references without hardcoding values.
+
+Flags low confidence extractions for human review automatically.
+
+Validates clause coverage and reference integrity after every extraction.
 
 ---
 
@@ -38,18 +42,20 @@ That output can feed directly into compliance systems, decision engines, or revi
 
 ---
 
-## Setup
+## How to run your solution (setup, dependencies, commands)?
 
 ```bash
 pip install -r requirements.txt
 ```
 
 Add your Anthropic API key to `.env`:
+
 ```
 ANTHROPIC_API_KEY=sk-...
 ```
 
 Then run:
+
 ```bash
 python extract.py                          # runs all three samples
 python extract.py samples/sample1_eligibility.txt --output-dir output/
@@ -59,15 +65,15 @@ Outputs go to `output/` as JSON. Warnings and progress print to stderr so you ca
 
 ---
 
-## How the pipeline works
+## Your approach and design decisions — why you chose the method you did (regex, LLM, hybrid, etc.)
 
-The system uses a hybrid approach — regex for document structure, LLM for language understanding. Each tool handles what it is actually good at.
+I have used uses a hybrid approach where regex used for parsing document structure, LLM for language understanding. Each tool handles what it is actually good at.
 
-**Why not pure regex?** Policy language is too varied. "Shall not exceed", "must not be more than", and "may not exceed" all mean the same constraint but would require a constantly growing synonym list to catch with regex. Every new document that phrases things differently would break something.
+**Why not pure regex?** Policy language is too varied. "Shall not exceed", "must not be more than", and "may not exceed" all mean the same constraint but would require a constantly growing synonym list to catch with regex. Every new document that phrases things differently would break something. That would be humanly difficult.
 
-**Why not pure LLM?** Outputs aren't stable enough for structural fields. Run the same document twice and you might get `credit_score` one run and `applicant_credit_score` the next. Rule IDs shift. Cross-references become unresolvable. For anything a downstream system keys on, you need determinism.
+**Why not pure LLM?** Outputs aren't stable enough for structural fields. Run the same document twice and there is likelihood of getting of getting different answers for credit_score one run and applicant_credit_score the next. Rule IDs may shift. Cross references become unresolvable. For anything a downstream system keys on, we need determinism.
 
-**The split:** regex handles section headers, clause boundaries, and rule IDs. The LLM handles meaning — what a clause says, what type of rule it is, how exceptions relate to the base rule.
+Hence, the split: regex handles section headers, clause boundaries, and rule IDs. The LLM handles meaning semantically what a clause says, what type of rule it is, how exceptions relate to the base rule.
 
 The pipeline runs in five stages:
 
@@ -109,144 +115,88 @@ Every extracted rule follows a consistent schema. Here is a simple example:
 
 Each rule has two classification fields:
 
-- `rule_type` — the shape of the constraint: `threshold`, `concentration_limit`, `categorical_requirement`, or `fee`
-- `rule_family` — the business domain: `eligibility`, `portfolio_limit`, or `fee`
+`rule_type` — the shape of the constraint: `threshold`, `concentration_limit`, `categorical_requirement`, or `fee`.
 
-**A few schema decisions worth knowing:**
-
-Percentages are always stored as `value: 40, unit: "percent"` — never as `0.40`. Normalizing to decimals silently breaks any consumer doing a direct comparison.
-
-When a clause contains two constraints with different evaluation contexts — one checked per applicant, one checked against the aggregate portfolio — the pipeline splits them into two rules (`sec_5.1_c_1` and `sec_5.1_c_2`) rather than collapsing them into one.
-
-When a clause has a base rule with a conditional override ("$35k income requirement, except $25k for assistance program applicants"), it stays as one rule with the override inside an `exceptions[]` array. Splitting them would create two rules that could contradict each other if one is ever updated without the other.
-
-When a fee references another fee ("3 months of the annual service fee"), the pipeline stores it as a pointer rather than resolving it inline:
-
-```json
-"amount": {
-  "kind": "derived",
-  "ref": "sec_12.2_b",
-  "multiplier": 3,
-  "period": "monthly"
-}
-```
-
-If 12.2.b's rate ever changes and the document gets re-extracted, 12.2.d automatically reflects the new value. The validator also checks that the ref points to a real rule ID — so if the LLM hallucinates a reference, you get a warning.
+`rule_family` — the business domain: `eligibility`, `portfolio_limit`, or `fee`.
 
 ---
 
 ## Reliability features
 
-**Structured output via tool use.** The LLM is forced to respond through a specific tool call rather than returning plain text JSON. This means the API enforces the schema before the code ever sees the response — no fence stripping, no format guessing.
+The input is pre-processed through regex function before it is passed to LLM. This enforces LLM to have write the schema before the input is processed by LLM. This ensures that LLM the response has no fence stripping and format guessing.
 
-**Pydantic validation with self-correction.** Every LLM response is validated against a strict Pydantic schema. If validation fails, the exact error is sent back to the model and it gets one chance to correct its output before the pipeline gives up.
+Every LLM response is validated against a strict Pydantic schema. If validation fails, the exact error is sent back to the model and it gets chance to correct its output before the pipeline gives up.
 
-**Reconciliation.** After the LLM responds, the pipeline overwrites all structural fields — clause IDs, source references, original text — with values derived from the regex parse. The LLM's semantic output is preserved, but traceability is always grounded in the source document.
+**Reconciliation.** After the LLM responds, the pipeline overwrites all structural fields clause IDs, source references, original text with values derived from the regex parser. The LLM's semantic output is preserved, but traceability is always grounded in the source document.
 
-**Document-level validation.** After reconciliation, the validator checks three things Pydantic cannot: whether every clause produced at least one rule, whether derived fee references point to real rule IDs, and whether low-confidence rules are flagged for human review.
+**Document-level validation.** After reconciliation, the validator checks three things:
+
+Every clause produced at least one rule.
+
+Checks derived fee references point to real rule IDs.
+
+Low confidence rules are flagged for human review.
 
 ---
 
-## Where the LLM helps and where it struggles
+## What an LLM does well here and where it struggles — be specific, reference actual examples from the samples
 
-Testing against all three sample documents revealed clear patterns in what the model handles well and where it needs guardrails.
+Testing against all three sample documents revealed clear patterns in where the model handles well and where it needed guardrails.
 
 **What it gets right:**
 
-Phrasing variation is where the LLM earns its place. Across the samples, the same constraint appeared as "shall not exceed", "must not be more than", and "may not exceed." The model maps all three to `lte` without any special handling. A regex approach would need an explicit synonym list for every variation — and still break on anything new.
+Observed that across the samples, whenever the same constraint appeared as "shall not exceed", "must not be more than", and "may not exceed.", The model mapped all three to less than equal to without any special handling. A regex approach would need an explicit synonym list for every variation and still break on anything new.
 
-Exception recognition works reliably. Rule 5.1.d in the eligibility sample reads: "DTI must not exceed 40%, or 45% if a co-signer has a credit score above 750." The model correctly reads this as one rule with a conditional override rather than two independent rules. Getting this wrong would cause double-counting in any downstream system that evaluates rules separately.
+In sample 1 of section 5.1.d the eligibility sample reads: "DTI must not exceed 40%, or 45% if a co-signer has a credit score above 750." The model correctly reads this as one rule with a conditional override rather than two independent rules. Getting this wrong would cause double counting in any downstream system that evaluates rules separately.
 
-Preamble context carries through correctly. Sample 2's section opens with "the following limits shall apply to the overall portfolio" — but none of the five individual clauses repeat that. Without being explicitly told, a model processing clauses in isolation would classify each one as an applicant-level rule. Because the preamble is injected as shared context, the model correctly sets `subject: "portfolio"` across all five rules.
+In sample 2, the section says that the limits apply to the entire portfolio. But the five clauses that follow does not repeat this. If a model looks at each clause separately, it will assume each rule applies only to the applicant. However, since the opening statement is included as shared context, the model understands that all five rules actually apply to the overall portfolio.
 
 **Where it needs help:**
 
-Attribute naming drifts without explicit constraints. In early testing, the model used `credit_score` in one run and `applicant_credit_score` in the next for the exact same concept. The prompt now pins a preferred attribute vocabulary, and the evaluator has a synonym map as a fallback — but this required deliberate intervention, it didn't work out of the box.
+The model does not naturally know when to split a clause. In Rule 5.1.c, one sentence includes both a personal credit score rule and a portfolio-level limit. The prompt has been written in such a way so that the model understands these into two rules separately. Hence, the output depends heavily on both the schema design and how the prompt is written.
 
-Deciding when to split a clause is not something the model figures out naturally. Rule 5.1.c contains both an individual credit score threshold and a portfolio-level concentration limit in the same clause. The model doesn't inherently know these belong in separate rules — that decision is encoded entirely in the prompt conventions. Change the wording of that convention slightly and the behavior changes. The schema design and the prompt are load-bearing together here.
+Cross rule references require explicit instruction to leave unresolved. Rule 12.2.d talks about early termination fee as "If the policy is cancelled within the first 24 months, the applicant shall pay a fee equal to 3 months of the annual service fee." Left to itself, the model would to give a complete answer it would look up the 0.35% rate from rule 12.2.b and inline it directly into 12.2.d. The prompt must explicitly tell it to keep the reference as a pointer instead. This is a case where the model's instinct to be helpful works against the system design.
 
-Cross-rule references require explicit instruction to leave unresolved. Rule 12.2.d defines an early termination fee as "3 months of the annual service fee." Left to itself, the model wants to give a complete answer — it would look up the 0.35% rate from rule 12.2.b and inline it directly into 12.2.d. The prompt has to explicitly tell it to keep the reference as a pointer instead. This is a case where the model's instinct to be helpful works against the system design.
-
----
-
-## Evaluating accuracy at scale
-
-Three sample documents are enough to build and validate the pipeline. Five hundred documents need a more systematic approach.
-
-**Building ground truth first.** The starting point is hand-labeling a 10% sample — around 50 documents — spread across every document type in the collection. Two annotators label each document independently, then compare. If they disagree on a field more than 30% of the time, the schema definition is ambiguous. That ambiguity needs to be fixed in the schema before evaluating the model — otherwise you're measuring schema confusion, not model accuracy.
-
-**Per-field metrics, not a single score.** Different fields carry different weights:
-
-- `operator` and `value` are the most critical — a `gte` vs `lte` flip is a policy inversion, not a formatting preference. These are weighted highest.
-- `attribute` requires a synonym map before comparison — `credit_score` and `applicant_credit_score` are semantically identical and should count as a match.
-- `rule_type` and `subject` are closed enums and are evaluated as exact matches.
-- `extraction_notes` and `confidence` are spot-checked qualitatively, not scored automatically.
-
-**Running the remaining 450 documents.** Spot-check 10% of each batch run manually. Use an LLM-as-judge pass — where a second model reviews each extraction against the source clause — as a triage signal to surface likely errors quickly. Treat it as a flag, not a verdict. Per-field accuracy becomes a CI metric: any prompt change that drops a field score by 2 or more percentage points requires human sign-off before it ships.
-
-**What to watch for at scale.** The biggest risks are document types the model hasn't seen before, clauses that mix multiple rule types in unexpected ways, and phrasing patterns not covered by the few-shot examples. Tracking failure modes by document type — not just overall accuracy — makes it much easier to target prompt improvements where they actually matter.
+The model does not automatically cross-references. It may hallucinate. In Rule 12.2.d, the early termination fee depends on another rule (12.2.b). On its own, the model would pull the 0.35% rate from 12.2.b and include it directly. Hence the prompt needs to be clearly defines so that it keeps a reference instead of filling it in. If not, the model would instinct to complete the answer, instead of actually going against the intended design.
 
 ---
 
-## What would change for production
+## How would you evaluate accuracy if this ran on 500 documents instead of 3 samples?
 
-The current system works well for the three sample documents. Scaling it to a production environment would require changes at the input layer, the output layer, and the operational layer — but the core pipeline stays the same.
+At 500 documents, we need to move from it looks right to measurable and repeatable.
 
-**PDF and scanned document support.** Real policy documents come as PDFs, not plain text. Adding `pdfplumber` for digital PDFs and an OCR layer for scanned documents handles the input conversion. The segmenter and everything downstream wouldn't need to change — only the step before segmentation.
+**Define what "accuracy" means (very explicitly).** It should be evaluated at multiple levels:
 
-**Chunking for long documents.** The pipeline currently sends one LLM call per document. Past roughly 50 pages, extraction quality degrades because the model's attention dilutes across a very long context. Since the regex segmenter already identifies every section header, the natural fix is splitting by section and running one LLM call per section. Cross-section references become unresolved pointers on the first pass, resolved by a second pass once all sections are extracted.
+Rule detection accuracy: Did we find the right number of rules?
 
-**Human review queue.** Rules where `confidence` is `"low"` or `needs_review` is `true` should go to an analyst before entering any downstream system. The pipeline already sets these flags — routing them to a review queue is straightforward. The open question is the UI: analysts need to see the original clause text, the extracted rule, and enough context to approve or correct it efficiently.
+Field-level accuracy: subject, condition, threshold, unit, scope, exceptions.
 
-**Schema versioning in practice.** Every output envelope already includes `schema_version: "0.2"`. When the schema evolves, downstream consumers check the version field and handle migrations explicitly rather than breaking silently on unexpected fields.
+Structural accuracy: Did we split/merge rules correctly?
 
-**Evaluation as a continuous check.** In production, accuracy shouldn't just be measured at launch. Any change to the prompt, the schema, or the model version should automatically run against the labeled ground truth set and block deployment if per-field accuracy drops below the established threshold.
+Context handling: portfolio vs applicant, inherited clauses, cross-references.
+
+**Create a gold standard with ground truth.** Sample roughly 50–100 documents (not all 500). Annotate each rule, correct decomposition (split vs single), and all structured fields. Then use double annotation plus adjudication for consistency. This becomes your evaluation dataset.
+
+**Use precision / recall / F1 at multiple layers.** Rule-level (detection) and field-level (extraction quality). Build automated validation rules wherever possible and continuously based on the learning.
+
+Some errors do not need humans: percentage values must have %, money fields must have currency, thresholds must match operator types, no missing required fields, cross-rule references must remain unresolved (if that is your design). This gives you a sanity accuracy layer at scale.
+
+**Measure consistency (important for LLMs).** Run the same documents multiple times. Check variance in outputs. Track stability of rule count, extracted values, and structure. If outputs fluctuate, system is not production ready.
+
+**Scale strategy for 500 docs.** Evaluate deeply on 50–100 docs (gold set). Run lightweight checks on all 500: rule counts, schema validation, anomaly detection (outliers).
 
 ---
 
-## Use cases
+## What you would change for a production system (you do not need to build it, just describe it)
 
-- Compliance automation
-- Insurance underwriting rule management
-- Vendor contract analysis
-- Financial policy operationalization
-- Intelligent document processing
-- Decision-support and audit workflows
+Real policy documents may come as scanned PDFs in printed or handwritten form, not as plain text. Have to use hybrid approach of OCR and Regex, probably VLM for proper extraction of different entities. Proper chunking and breaking of rules. Rules engines. Continuous learning and updating dictionary. Human review before accepting.
 
 ---
 
 ## Evaluation harness
-
-There is a working evaluator in `evaluate.py` with hand-labeled ground truth for sample 1.
 
 ```bash
 python evaluate.py ground_truth/sample1_eligibility.json output/sample1_eligibility.json
 ```
 
 Currently scores 100% on sample 1. Fields compared: `rule_type`, `subject`, `constraint.attribute`, `constraint.operator`, `constraint.value`, `constraint.unit`. Missing and extra rules are reported separately from field-level accuracy.
-
-To build ground truth for samples 2 and 3: copy the extractor output, go through each rule against the source text, correct anything wrong, save to `ground_truth/`.
-
----
-
-## Future enhancements
-
-- PDF and scanned document ingestion via OCR
-- Per-section chunking for documents exceeding ~50 pages
-- Human review queue UI for low-confidence extractions
-- Cross-document reference resolution
-- Time-bounded rule support with effective and expiry dates
-- Multi-level exception chains beyond one level deep
-- Multi-provider LLM support
-
----
-
-## Current limitations
-
-The schema handles the three included sample document types well. Known gaps:
-
-- Cross-document references ("as defined in the Master Agreement") — `ref` only resolves within the same document
-- Definition clauses ("For purposes of this section, 'co-signer' means...") — currently misclassified as `categorical_requirement`
-- Procedural obligations ("must submit Form X within 30 days") — no rule type for workflow rules
-
-None of these require a pipeline rewrite — only schema extensions and prompt updates.
